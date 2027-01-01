@@ -51,6 +51,10 @@ nix flake archive --json | jq -r '.inputs.lyren.path'   # ソースのパス
 - `lyren/std/next/`: full方言の標準ライブラリとドキュメント(`host.md`は引数・入出力・環境変数、`testing.md`はテスト)
 - `lyren/compiler/examples/next/`: full方言のサンプル
 
+## Lyrenのバグ
+
+Lyrenは開発中で未成熟なため、バグが発生する可能性が高い。バグを踏んだ場合は、黙って回避せずユーザーに報告する。
+
 ## Lyrenの更新
 
 `flake.nix`の`lyren.url`にあるコミットIDを書き換え、`nix flake lock`を実行する。LyrenのリポジトリはSHA-256形式のGitなので、`github:`ではなくコミットのtarball URLで固定している。nixpkgsはLyren側の固定に追従する。
