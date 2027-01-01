@@ -11,12 +11,12 @@ let env.core.(
   array.(vec),
 )
 let env.package.(
-  action.(action, bad_status, leave, leave_with, nothing, parse, run),
+  action.(action, bad_status, leave, leave_with, nothing, parse, run, unreadable),
   terminal.(input_is_terminal),
 )
 let env.std.(
   fs, host,
-  host.(command, io_error, tool, with_argument),
+  host.(command, io_error, no_text, tool, with_argument),
   list,
   list.(cons, list, nil),
   process, text.scan, vec,
@@ -40,7 +40,14 @@ let loop :
     | run words    -> loop asks (status_of words) input
     | bad_status word -> (
       host.warn "lyrish: exit: ${word}: numeric argument required";
-      2
+      // 誤ったexitで終わるのは、端末で対話していないときだけ。
+      match asks with
+        | true  -> loop asks 2 input
+        | false -> 2
+    )
+    | unreadable -> (
+      host.warn "lyrish: this line is no UTF-8 text";
+      loop asks 2 input
     )
 
 // 入力の終わりは、引数のないexitと同じ。
@@ -59,10 +66,11 @@ let read : mut scan.scanner -> action / io, state, diverge, alloc, fail oom :=
   | input -> match scan.line read_byte input with
     | ok (some line) -> parse line
     | ok none        -> leave
+    | err no_text    -> unreadable
     | err cause -> (
       let why := host.reason cause;
       host.warn "lyrish: ${why}";
-      leave_with 2
+      leave_with 128
     )
 
 // 起動したプログラムも同じ標準入力を読むので、行の終わりより先は読まない。

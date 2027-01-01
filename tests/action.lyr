@@ -4,7 +4,9 @@ let env.core.(
   mem.(alloc),
   text.(str, string),
 )
-let env.deps.app.action.(action, bad_status, leave, leave_with, nothing, parse, run)
+let env.deps.app.action.(
+  action, bad_status, leave, leave_with, nothing, parse, run, unreadable
+)
 let env.std.(testing.(expect, it, suite), text)
 
 let main :=
@@ -29,6 +31,7 @@ let main :=
 let shown : str -> string / alloc, fail oom :=
   | line -> match parse line with
     | nothing         -> "nothing"
+    | unreadable      -> "unreadable"
     | leave           -> "leave"
     | leave_with n    -> "leave ${n}"
     | bad_status word -> "bad ${word}"

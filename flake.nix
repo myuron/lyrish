@@ -21,7 +21,11 @@
     {
       devShells = eachSystem (system: {
         default = (pkgsFor system).mkShellNoCC {
-          packages = [ lyren.packages.${system}.lyren ];
+          packages = [
+            lyren.packages.${system}.lyren
+            # tests/shell.lyrが疑似端末を作るscriptコマンド
+            (pkgsFor system).util-linux
+          ];
         };
       });
 

@@ -30,6 +30,11 @@ let main :=
     with it "goes on after a program that is not there"
       expect (ran "lyrish_no_such_program\n") "127 []"
       expect (ran "lyrish_no_such_program\necho a\n") "0 [a\n]"
+    with it "gives 126 for what it cannot start"
+      expect (ran "a=b\n")  "126 []"
+      expect (ran "/etc\n") "126 []"
+    with it "gives 128 and the number of a signal"
+      expect (ran "sh\nkill -9 $$\n") "137 []"
     with it "stops at exit"
       expect (ran "echo a\nexit 3\necho b\n") "3 [a\n]"
       expect (ran "false\nexit\n") "1 []"
@@ -38,6 +43,27 @@ let main :=
       expect (ran "cat\necho a\n") "0 [echo a\n]"
     with it "shows no prompt without a terminal"
       expect (ran_with_errors "echo a\n") "0 [a\n]"
+    with it "says why it refuses a status"
+      expect (
+        ran_with_errors "exit abc\n"
+      ) "2 [lyrish: exit: abc: numeric argument required\n]"
+    with it "goes on after a line that is no text"
+      expect (
+        sh "printf 'echo a\\n\\377\\necho b\\n' | .work/dev/app/main" ""
+      ) "0 [a\nb\n]"
+      expect (sh "printf '\\377\\n' | .work/dev/app/main" "") "2 []"
+    with it "ends with 128 if it cannot read"
+      expect (sh ".work/dev/app/main < /" "") "128 []"
+    with it "asks at a terminal"
+      expect (sh "${terminal} | grep -q '> '" "exit\n") "0 []"
+    with it "stays at a terminal after a wrong exit"
+      expect (
+        sh "${terminal} | grep -c '^> alive'" "exit abc\necho alive\nexit\n"
+      ) "0 [1\n]"
+      expect (sh "${terminal} > /dev/null" "exit abc\nexit\n") "2 []"
+
+// 疑似端末の中でlyrishを動かし、そのステータスで終わる。
+let terminal := "script -qec .work/dev/app/main /dev/null"
 
 let ran : string -> string / async, process, alloc, fail oom :=
   | script -> ended (
@@ -48,11 +74,14 @@ let ran : string -> string / async, process, alloc, fail oom :=
 
 // 標準エラーも標準出力と一緒に受け取る。
 let ran_with_errors : string -> string / async, process, alloc, fail oom :=
-  | script -> ended (
+  | script -> sh ".work/dev/app/main 2>&1" script
+
+let sh : string -> string -> string / async, process, alloc, fail oom :=
+  | line input -> ended (
     tool "sh"
       |> with_argument "-c"
-      |> with_argument ".work/dev/app/main 2>&1"
-      |> with_input script
+      |> with_argument line
+      |> with_input input
   )
 
 let ended : command -> string / async, process, alloc, fail oom :=

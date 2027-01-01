@@ -9,13 +9,14 @@ let env.core.(
 let env.package.words.(words)
 let env.std.(list.(cons, list, nil), parse.(natural))
 
-// 1行が求めていること。
+// 1行が求めていること。unreadableは、UTF-8でないために解釈できなかった行。
 let {pub} action := (
   | nothing
   | leave
   | leave_with u8
   | bad_status string
   | run        (list string)
+  | unreadable
 )
 
 let {pub} parse : str -> action / alloc, fail oom :=
