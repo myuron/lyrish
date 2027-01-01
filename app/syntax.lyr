@@ -1,4 +1,4 @@
-// 1つのコマンドを、OSに触れずに単語へ分ける。
+// ;で区切ったコマンドのリストを、OSに触れずにコマンドと単語へ分ける。
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
@@ -30,21 +30,24 @@ let {pub} place := (
   | in_double
 )
 
-// 途中まで読んだコマンド。単語と部品は新しいものから並ぶ。partsが空なら単語の外にいる。
+// 途中まで読んだリスト。コマンド、単語、部品は新しいものから並ぶ。partsが空なら単語の外にいる。
 // hollowは、開いているクォートにまだ部品がないこと。
 let {pub} draft := (
   place    : place,
+  commands : list (list (list part)),
   words    : list (list part),
   parts    : list part,
   hollow   : bool,
   readable : bool,
 )
 
-// unclosedは、クォートの途中で入力が終わったこと。unreadableは、UTF-8でないこと。
+// unclosedは、クォートの途中で入力が終わったこと。misplacedは、;の前にコマンドがないこと。
+// unreadableは、UTF-8でないこと。
 let {pub} parsed := (
-  | complete   (list (list part))
+  | complete   (list (list (list part)))
   | unfinished draft
   | unclosed
+  | misplaced
   | unreadable
 )
 
@@ -52,14 +55,15 @@ let {pub} fresh : () -> draft :=
   | () ->
     draft (
       place    := outside,
+      commands := nil,
       words    := nil,
       parts    := nil,
       hollow   := false,
       readable := true
     )
 
-// コマンドの次の1行を、それまでの続きとして読む。UTF-8でない行があっても、残りの行を別の
-// コマンドとして実行しないように、コマンドの終わりまで読んでからunreadableを返す。
+// リストの次の1行を、それまでの続きとして読む。UTF-8でない行があっても、残りの行を別の
+// リストとして実行しないように、リストの終わりまで読んでからunreadableを返す。
 let {pub} parse : draft -> ending -> bytes -> parsed / alloc, fail oom, diverge :=
   | so_far ending line -> match so_far.place with
     | outside   -> plain 0 0 line ending so_far
@@ -77,21 +81,34 @@ let plain :
       | 34 ->
         double (at + 1) (at + 1) line ending (open_quote (add_bare from at line so_far))
       | 92 -> plain_escape from at line ending so_far
-      | 35 when from = at ∧ outside_words so_far = true -> whole_command so_far
+      | 59 -> end_command (at + 1) line ending (close (add_bare from at line so_far))
+      | 35 when from = at ∧ outside_words so_far = true -> whole_list so_far
       | _ -> plain from (at + 1) line ending so_far
   )
-  | from at line _ so_far -> whole_command (add_bare from at line so_far)
+  | from at line _ so_far -> whole_list (add_bare from at line so_far)
 
 let outside_words : ref draft -> bool :=
   | so_far -> match so_far.parts with
     | nil -> true
     | _   -> false
 
-let whole_command : draft -> parsed / alloc, fail oom :=
+// atは;の次。so_farでは、;の前の単語が終わっている。
+let end_command :
+  u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | at line ending so_far -> match without_words so_far with
+    | true  -> misplaced
+    | false -> plain at at line ending (close_command so_far)
+
+let without_words : ref draft -> bool :=
+  | so_far -> match so_far.words with
+    | nil -> true
+    | _   -> false
+
+let whole_list : draft -> parsed / alloc, fail oom :=
   | so_far -> (
-    let done := close so_far;
+    let done := close_command (close so_far);
     match done.readable with
-      | true  -> complete (list.reverse done.words)
+      | true  -> complete (list.reverse done.commands)
       | false -> unreadable
   )
 
@@ -107,7 +124,7 @@ let plain_escape :
   | from at line ending so_far -> (
     let whole := add_bare from at line so_far;
     match ending with
-      | input_end -> whole_command (add (quoted "\\") whole)
+      | input_end -> whole_list (add (quoted "\\") whole)
       | line_feed -> unfinished (waiting outside whole)
   )
 
@@ -165,6 +182,14 @@ let close : draft -> draft / alloc, fail oom :=
     | parts -> (
       let words := cons (list.reverse parts, so_far.words);
       draft (..so_far, place := outside, words := words, parts := nil)
+    )
+
+let close_command : draft -> draft / alloc, fail oom :=
+  | so_far -> match so_far.words with
+    | nil   -> draft (..so_far, words := nil)
+    | words -> (
+      let commands := cons (list.reverse words, so_far.commands);
+      draft (..so_far, commands := commands, words := nil)
     )
 
 let open_quote : draft -> draft :=

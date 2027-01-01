@@ -13,8 +13,8 @@ let env.core.(
 let env.package.(
   action.(bad_status, decide, leave, leave_with, nothing, run),
   syntax.(
-    complete, draft, ending, fresh, input_end, line_feed, parse, parsed, part, unclosed,
-    unfinished, unreadable
+    complete, draft, ending, fresh, input_end, line_feed, misplaced, parse, parsed,
+    part, unclosed, unfinished, unreadable
   ),
   terminal.(input_is_terminal),
 )
@@ -26,7 +26,7 @@ let env.std.(
   process, vec,
 )
 
-// 標準入力を1行ずつ実行し、シェルの終了ステータスを返す。
+// 標準入力のリストを1つずつ実行し、シェルの終了ステータスを返す。
 let {pub} shell :
   () -> u8 / async, fs.read, process, io, state, diverge, alloc, fail oom :=
   | () -> (
@@ -40,25 +40,44 @@ let loop :
   | asks last line -> match next asks line with
     | input_over -> last
     | broken n   -> n
-    | command (result, cut) -> match carried_out asks last result with
+    | refused    -> loop asks 2 line
+    | commands (result, cut) -> match carried_out asks last result with
       | stop n  -> n
-      | go_on n -> match cut with
-        | true  -> n
-        | false -> loop asks n line
+      | go_on n -> after_list asks cut n line
+      | skip n  -> after_list asks cut n line
 
+let after_list :
+  bool -> bool -> u8 -> mut (vec u8) ->
+    u8 / async, process, io, state, diverge, alloc, fail oom :=
+  | _ true last _        -> last
+  | asks false last line -> loop asks last line
+
+// skipは、リストの残りを捨てて次のリストへ進むこと。
 let step := (
   | go_on u8
+  | skip  u8
   | stop  u8
 )
 
 let carried_out :
-  bool -> u8 -> option (list (list part)) ->
+  bool -> u8 -> option (list (list (list part))) ->
     step / async, process, io, alloc, fail oom :=
   | _ _ none -> (
     host.warn "lyrish: this command is no UTF-8 text";
     go_on 2
   )
-  | asks last (some words) -> match decide words with
+  | asks last (some found) -> run_list asks last found
+
+let run_list :
+  bool -> u8 -> list (list (list part)) -> step / async, process, io, alloc, fail oom :=
+  | _ last nil -> go_on last
+  | asks last (cons (words, others)) -> match run_command asks last words with
+    | go_on n -> run_list asks n others
+    | other   -> other
+
+let run_command :
+  bool -> u8 -> list (list part) -> step / async, process, io, alloc, fail oom :=
+  | asks last words -> match decide words with
     | nothing      -> go_on last
     | leave        -> stop last
     | leave_with n -> stop n
@@ -67,16 +86,18 @@ let carried_out :
       host.warn "lyrish: exit: ${word}: numeric argument required";
       // 誤ったexitで終わるのは、端末で対話していないときだけ。
       match asks with
-        | true  -> go_on 2
+        | true  -> skip 2
         | false -> stop 2
     )
 
-// 入力から読んだもの。commandの単語は、UTF-8でなければnone。その後ろは、続きの行を待つ間に
-// 入力が終わったかどうか。brokenは、シェルが続けられずに終わるときのステータス。
+// 入力から読んだもの。commandsのリストは、UTF-8でなければnone。その後ろは、続きの行を待つ間に
+// 入力が終わったかどうか。refusedは、端末で構文エラーの行を捨てたこと。
+// brokenは、シェルが続けられずに終わるときのステータス。
 let found := (
-  | command (option (list (list part)), bool)
+  | commands (option (list (list (list part))), bool)
+  | refused
   | input_over
-  | broken  u8
+  | broken   u8
 )
 
 let next : bool -> mut (vec u8) -> found / io, state, diverge, alloc, fail oom :=
@@ -91,12 +112,18 @@ let next : bool -> mut (vec u8) -> found / io, state, diverge, alloc, fail oom :
 let settled :
   bool -> bool -> mut (vec u8) -> parsed ->
     found / io, state, diverge, alloc, fail oom :=
-  | _ cut _ (complete words)      -> command (some words, cut)
-  | _ cut _ unreadable            -> command (none, cut)
+  | _ cut _ (complete found)      -> commands (some found, cut)
+  | _ cut _ unreadable            -> commands (none, cut)
   | asks _ line (unfinished more) -> rest asks line more
-  | _ _ _ unclosed -> (
+  | _ _ _ unclosed     -> (
     host.warn "lyrish: syntax error: unterminated quoted string";
     broken 2
+  )
+  | asks _ _ misplaced -> (
+    host.warn "lyrish: syntax error: unexpected \";\"";
+    match asks with
+      | true  -> refused
+      | false -> broken 2
   )
 
 // 端末では、入力が終わった後にもう一度読むと続きを待ってしまうので、終わったことを伝える。

@@ -8,13 +8,12 @@ let env.deps.app.(
   action.(action, bad_status, decide, leave, leave_with, nothing, run),
   syntax.(complete, fresh, input_end, parse),
 )
-let env.std.(testing.(expect, it, suite), text)
+let env.std.(list.(cons, nil), testing.(expect, it, suite), text)
 
 let main :=
   | () -> with suite
-    with it "does nothing for a blank line"
-      expect (shown "")   "nothing"
-      expect (shown "  ") "nothing"
+    with it "does nothing without a word"
+      expect (action_shown (decide nil)) "nothing"
     with it "runs any other words as a program"
       expect (shown "echo hello") "run echo|hello"
       expect (shown "exits")      "run exits"
@@ -49,8 +48,8 @@ let main :=
 
 let shown : str -> string / alloc, fail oom, diverge :=
   | line -> match parse (fresh ()) input_end (str.bytes line) with
-    | complete words -> action_shown (decide words)
-    | _              -> "no command"
+    | complete (cons (words, nil)) -> action_shown (decide words)
+    | _                            -> "no command"
 
 let action_shown : action -> string / alloc, fail oom :=
   | nothing         -> "nothing"

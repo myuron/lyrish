@@ -1,4 +1,4 @@
-// 単語は|で区切り、クォートされた部品は[]で囲んで表す。
+// コマンドは;、単語は|で区切り、クォートされた部品は[]で囲んで表す。
 let env.core.(
   array.(slice, vec),
   effect.(diverge, fail, state),
@@ -9,8 +9,8 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.deps.app.syntax.(
-  bare, complete, draft, ending, fresh, input_end, line_feed, parse, parsed, part,
-  quoted, unclosed, unfinished, unreadable,
+  bare, complete, draft, ending, fresh, input_end, line_feed, misplaced, parse, parsed,
+  part, quoted, unclosed, unfinished, unreadable,
 )
 let env.std.(list, list.(list), testing.(expect, it, suite), text)
 
@@ -100,6 +100,43 @@ let main :=
       expect (shown "'a'#b \"a\"#b") "[a]#b|[a]#b"
       expect (shown "'a\nb'#c")      "[a\n][b]#c"
       expect (shown "\"\\\n\"#c")    "[]#c"
+    with it "parts commands at a semicolon"
+      expect (shown "a b; c")    "a|b ; c"
+      expect (shown "a;b ;c")    "a ; b ; c"
+      expect (shown "'a';\"b\"") "[a] ; [b]"
+      expect (shown "'';a")      "[] ; a"
+    with it "allows a semicolon behind the last command"
+      expect (shown "a;")    "a"
+      expect (shown "a; \t") "a"
+      expect (shown "a;b;")  "a ; b"
+    with it "keeps a semicolon in quotes"
+      expect (shown "'a;b' \"c;d\" e\\;f") "[a;b]|[c;d]|e[;]f"
+    with it "misses a command before a semicolon"
+      expect (shown ";")       "misplaced"
+      expect (shown " \t; a")  "misplaced"
+      expect (shown "a; ; b")  "misplaced"
+      expect (shown "a;;")     "misplaced"
+      expect (shown "a;;b")    "misplaced"
+      expect (shown "; # a")   "misplaced"
+      expect (shown "a; ; 'b") "misplaced"
+      expect (shown "'a\nb'; ; c") "misplaced"
+      expect (shown "a;\\\n;")     "misplaced"
+      expect (shown "\\\n;")       "misplaced"
+      expect (shown "a; \u{0};;b") "misplaced"
+    with it "joins lines around a semicolon"
+      expect (shown "a; \\\nb")     "a ; b"
+      expect (shown "a\\\n;b")      "a ; b"
+      expect (shown "a;\\\n")       "a"
+      expect (shown "a;\\")         "a ; [\\]"
+      expect (shown "a; 'b\nc'; d") "a ; [b\n][c] ; d"
+      expect (shown "a; 'b")        "unclosed"
+    with it "ignores a comment behind a semicolon"
+      expect (shown "a;#b")      "a"
+      expect (shown "a; # b;;c") "a"
+      expect (shown "a#;b")      "a# ; b"
+    with it "refuses all commands if one is no UTF-8 text"
+      expect (shown "a;\u{0};b") "unreadable"
+      expect (shown "\u{0};b")   "unreadable"
     with it "knows after a joined line whether a word goes on"
       expect (shown "a\\\n#b")     "a#b"
       expect (shown "a \\\n#b\nc") "a"
@@ -139,12 +176,13 @@ let fed : draft -> str -> string / alloc, fail oom, diverge, state :=
       | some (line, rest) -> (parsed_line so_far line_feed line,   rest)
       | none              -> (parsed_line so_far input_end script, "");
     match result with
-      | complete words  -> (
-        let all := list.map word_shown words;
-        text.join "|" all
+      | complete found  -> (
+        let all := list.map command_shown found;
+        text.join " ; " all
       )
       | unfinished more -> fed more rest
       | unclosed   -> "unclosed"
+      | misplaced  -> "misplaced"
       | unreadable -> "unreadable"
   )
 
@@ -165,6 +203,12 @@ let spoiled : u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state, diver
     spoiled (at + 1) line data
   )
   | _ _ _ -> ()
+
+let command_shown : list (list part) -> string / alloc, fail oom :=
+  | words -> (
+    let all := list.map word_shown words;
+    text.join "|" all
+  )
 
 let word_shown : list part -> string / alloc, fail oom :=
   | parts -> (
