@@ -1,0 +1,145 @@
+// 単語は|で区切り、クォートされた部品は[]で囲んで表す。
+let env.core.(
+  array.(slice, vec),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  text.(bytes, str, string),
+)
+let env.deps.app.syntax.(
+  bare, complete, draft, ending, fresh, input_end, line_feed, parse, parsed, part,
+  quoted, unclosed, unfinished, unreadable,
+)
+let env.std.(list, list.(list), testing.(expect, it, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "splits a line at spaces and tabs"
+      expect (shown "echo hello world")   "echo|hello|world"
+      expect (shown "  echo \t hello \t") "echo|hello"
+    with it "finds no word in a blank line"
+      expect (shown "")    ""
+      expect (shown " \t") ""
+    with it "keeps other blanks in a word"
+      expect (shown "a\rb\u{b}c\u{c}d\r") "a\rb\u{b}c\u{c}d\r"
+    with it "takes single quotes literally"
+      expect (shown "'a  b'")    "[a  b]"
+      expect (shown "'a\"\\$`'") "[a\"\\$`]"
+      expect (shown "'a\\' b")   "[a\\]|b"
+      expect (shown "'あ'い")    "[あ]い"
+    with it "joins what stands side by side"
+      expect (shown "a'b c'd 'e'f") "a[b c]d|[e]f"
+      expect (shown "a '' b") "a|[]|b"
+      expect (shown "''") "[]"
+    with it "takes single quotes over several lines"
+      expect (shown "a 'b\n\n  c\\\nd' e\nf") "a|[b\n][\n][  c\\\n][d]|e"
+      expect (shown "'\n'") "[\n]"
+    with it "takes double quotes literally"
+      expect (shown "\"a  'b'\" c") "[a  'b']|c"
+      expect (shown "'\"' \"'\"")   "[\"]|[']"
+      expect (shown "a\"b c\"'d'")  "a[b c][d]"
+      expect (shown "\"\" x")       "[]|x"
+    with it "marks only a quote without a part as empty"
+      expect (shown "\"a\\\n\"")    "[a]"
+      expect (shown "\"\\\n\"")     "[]"
+      expect (shown "\"\\\n\\\n\"") "[]"
+      expect (shown "\"\n\"")       "[\n]"
+      expect (shown "\"a\"\"\"")    "[a][]"
+      expect (shown "'a'''")        "[a][]"
+      expect (shown "a''") "a[]"
+      expect (shown "'a\nb'\"\"") "[a\n][b][]"
+    with it "escapes four characters in double quotes"
+      expect (shown "\"a\\$b\"")      "[a][$b]"
+      expect (shown "\"a\\`b\"")      "[a][`b]"
+      expect (shown "\"a\\\"b\"")     "[a][\"b]"
+      expect (shown "\"a\\\\\" b")    "[a][\\]|b"
+      expect (shown "\"a\\\\\\\"b\"") "[a][\\][\"b]"
+    with it "keeps other backslashes in double quotes"
+      expect (shown "\"a\\b\\'\\ \\あ\"") "[a\\b\\'\\ \\あ]"
+    with it "takes double quotes over several lines"
+      expect (shown "\"a\nb\" c") "[a\n][b]|c"
+      expect (shown "\"a\\\nb\"") "[a][b]"
+      expect (shown "\"\\\n\"")   "[]"
+    with it "takes the character behind a backslash literally"
+      expect (shown "a\\ b c")     "a[ ]b|c"
+      expect (shown "\\'a \\\"b")  "[']a|[\"]b"
+      expect (shown "e\\xit \\\\") "e[x]it|[\\]"
+      expect (shown "\\あい\\é")   "[あ]い[é]"
+      expect (shown "\\—")         "[—]"
+      expect (shown "\\¿")         "[¿]"
+      expect (shown "a\\\r")       "a[\r]"
+    with it "joins lines at a backslash"
+      expect (shown "a\\\nb c\\\n d") "ab|c|d"
+      expect (shown "a \\\n\\\n b")   "a|b"
+      expect (shown "''\\\n\"b\"")    "[][b]"
+      expect (shown "a\\\n\nb")       "a"
+    with it "keeps a backslash at the end of the input"
+      expect (shown "a\\")      "a[\\]"
+      expect (shown "a \\")     "a|[\\]"
+      expect (shown "a\\\n")    "a"
+      expect (shown "a\\\nb\\") "ab[\\]"
+    with it "misses a quote at the end of the input"
+      expect (shown "a 'b")    "unclosed"
+      expect (shown "a 'b\n")  "unclosed"
+      expect (shown "\"b")     "unclosed"
+      expect (shown "\"b\n")   "unclosed"
+      expect (shown "\"b\\")   "unclosed"
+      expect (shown "\"b\\\n") "unclosed"
+    with it "refuses a command that is no UTF-8 text"
+      expect (shown "a \u{0}")         "unreadable"
+      expect (shown "\u{0}\\\nb")      "unreadable"
+      expect (shown "'a\n\u{0}\nb' c") "unreadable"
+      expect (shown "'\u{0}\nb' c")    "unreadable"
+      expect (shown "\"\u{0}\\\nb\" c") "unreadable"
+      expect (shown "\\\u{0}") "unreadable"
+    with it "misses a quote in a command that is no UTF-8 text"
+      expect (shown "'\u{0}\n") "unclosed"
+
+// 1行ずつ渡し、最初に決まった結果を返す。
+let shown : str -> string / alloc, fail oom, diverge, state :=
+  | script -> fed (fresh ()) script
+
+let fed : draft -> str -> string / alloc, fail oom, diverge, state :=
+  | so_far script -> (
+    let (result, rest) := match text.cut "\n" script with
+      | some (line, rest) -> (parsed_line so_far line_feed line,   rest)
+      | none              -> (parsed_line so_far input_end script, "");
+    match result with
+      | complete words  -> (
+        let all := list.map word_shown words;
+        text.join "|" all
+      )
+      | unfinished more -> fed more rest
+      | unclosed   -> "unclosed"
+      | unreadable -> "unreadable"
+  )
+
+// 文字列にはUTF-8でないバイトを書けないので、NULを255に置き換える。
+let parsed_line : draft -> ending -> str -> parsed / alloc, fail oom, diverge, state :=
+  | so_far ending line -> (
+    let data : vec u8 := mut (vec.empty ());
+    spoiled 0 (str.bytes line) data;
+    parse so_far ending (vec.view data)
+  )
+
+let spoiled : u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state, diverge :=
+  | at line data when at < slice.len line -> (
+    let octet := match line[at] with
+      | 0     -> 255
+      | found -> found;
+    let _ := vec.push octet data;
+    spoiled (at + 1) line data
+  )
+  | _ _ _ -> ()
+
+let word_shown : list part -> string / alloc, fail oom :=
+  | parts -> (
+    let all := list.map part_shown parts;
+    text.join "" all
+  )
+
+let part_shown : part -> string / alloc, fail oom :=
+  | bare text   -> text
+  | quoted text -> "[${text}]"

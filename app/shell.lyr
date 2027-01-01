@@ -4,79 +4,148 @@ let env.core.(
   failure.(oom),
   mem.(alloc, mut, ref),
   num.(u8, u32),
-  option.(none, some),
+  option.(none, option, some),
   result.(err, ok, result),
   task.(async),
   text.(string),
   array.(vec),
 )
 let env.package.(
-  action.(action, bad_status, leave, leave_with, nothing, parse, run, unreadable),
+  action.(bad_status, decide, leave, leave_with, nothing, run),
+  syntax.(
+    complete, draft, ending, fresh, input_end, line_feed, parse, parsed, part, unclosed,
+    unfinished, unreadable
+  ),
   terminal.(input_is_terminal),
 )
 let env.std.(
   fs, host,
-  host.(command, io_error, no_text, tool, with_argument),
+  host.(io_error, tool, with_argument),
   list,
   list.(cons, list, nil),
-  process, text.scan, vec,
+  process, vec,
 )
 
 // 標準入力を1行ずつ実行し、シェルの終了ステータスを返す。
 let {pub} shell :
   () -> u8 / async, fs.read, process, io, state, diverge, alloc, fail oom :=
   | () -> (
-    let input := mut (scan.scanner (data := vec.empty (), from := 0));
-    loop (input_is_terminal ()) 0 input
+    let line : vec u8 := mut (vec.empty ());
+    loop (input_is_terminal ()) 0 line
   )
 
 let loop :
-  bool -> u8 -> mut scan.scanner ->
+  bool -> u8 -> mut (vec u8) ->
     u8 / async, process, io, state, diverge, alloc, fail oom :=
-  | asks last input -> match next asks input with
-    | leave        -> last
-    | leave_with n -> n
-    | nothing      -> loop asks last input
-    | run words    -> loop asks (status_of words) input
+  | asks last line -> match next asks line with
+    | input_over -> last
+    | broken n   -> n
+    | command (result, cut) -> match carried_out asks last result with
+      | stop n  -> n
+      | go_on n -> match cut with
+        | true  -> n
+        | false -> loop asks n line
+
+let step := (
+  | go_on u8
+  | stop  u8
+)
+
+let carried_out :
+  bool -> u8 -> option (list (list part)) ->
+    step / async, process, io, alloc, fail oom :=
+  | _ _ none -> (
+    host.warn "lyrish: this command is no UTF-8 text";
+    go_on 2
+  )
+  | asks last (some words) -> match decide words with
+    | nothing      -> go_on last
+    | leave        -> stop last
+    | leave_with n -> stop n
+    | run texts    -> go_on (status_of texts)
     | bad_status word -> (
       host.warn "lyrish: exit: ${word}: numeric argument required";
       // 誤ったexitで終わるのは、端末で対話していないときだけ。
       match asks with
-        | true  -> loop asks 2 input
-        | false -> 2
-    )
-    | unreadable -> (
-      host.warn "lyrish: this line is no UTF-8 text";
-      loop asks 2 input
+        | true  -> go_on 2
+        | false -> stop 2
     )
 
-// 入力の終わりは、引数のないexitと同じ。
-let next : bool -> mut scan.scanner -> action / io, state, diverge, alloc, fail oom :=
-  | asks input -> (
-    match asks with
-      | true  -> (
-        let _ := host.print_error "> ";
-        ()
-      )
-      | false -> ();
-    read input
+// 入力から読んだもの。commandの単語は、UTF-8でなければnone。その後ろは、続きの行を待つ間に
+// 入力が終わったかどうか。brokenは、シェルが続けられずに終わるときのステータス。
+let found := (
+  | command (option (list (list part)), bool)
+  | input_over
+  | broken  u8
+)
+
+let next : bool -> mut (vec u8) -> found / io, state, diverge, alloc, fail oom :=
+  | asks line -> (
+    prompt asks "$ ";
+    match read_line line with
+      | ok input_end when vec.len line = 0 -> input_over
+      | ok ending -> settled asks false line (parse (fresh ()) ending (vec.view line))
+      | err cause -> unread cause
   )
 
-let read : mut scan.scanner -> action / io, state, diverge, alloc, fail oom :=
-  | input -> match scan.line read_byte input with
-    | ok (some line) -> parse line
-    | ok none        -> leave
-    | err no_text    -> unreadable
-    | err cause -> (
-      let why := host.reason cause;
-      host.warn "lyrish: ${why}";
-      leave_with 128
-    )
+let settled :
+  bool -> bool -> mut (vec u8) -> parsed ->
+    found / io, state, diverge, alloc, fail oom :=
+  | _ cut _ (complete words)      -> command (some words, cut)
+  | _ cut _ unreadable            -> command (none, cut)
+  | asks _ line (unfinished more) -> rest asks line more
+  | _ _ _ unclosed -> (
+    host.warn "lyrish: syntax error: unterminated quoted string";
+    broken 2
+  )
+
+// 端末では、入力が終わった後にもう一度読むと続きを待ってしまうので、終わったことを伝える。
+let rest :
+  bool -> mut (vec u8) -> draft -> found / io, state, diverge, alloc, fail oom :=
+  | asks line so_far -> (
+    prompt asks "> ";
+    match read_line line with
+      | ok input_end when vec.len line = 0 ->
+        settled asks true line (parse so_far input_end (vec.view line))
+      | ok ending -> settled asks false line (parse so_far ending (vec.view line))
+      | err cause -> unread cause
+  )
+
+let prompt : bool -> string -> () / io :=
+  | true text -> (
+    let _ := host.print_error text;
+    ()
+  )
+  | false _   -> ()
+
+let unread : io_error -> found / io, alloc, fail oom :=
+  | cause -> (
+    let why := host.reason cause;
+    host.warn "lyrish: ${why}";
+    broken 128
+  )
+
+// 次の1行を、改行を除いてlineに入れる。scan.untilは改行で終わったかどうかを返さず、
+// 入力の最後の\を扱えないので使わない。
+let read_line :
+  mut (vec u8) -> result ending io_error / alloc, fail oom, io, state, diverge :=
+  | line -> (
+    vec.truncate 0 line;
+    read_on line
+  )
 
 // 起動したプログラムも同じ標準入力を読むので、行の終わりより先は読まない。
-let read_byte :
-  u32 -> mut (vec u8) -> result u32 io_error / alloc, fail oom, io, state :=
-  | _ data -> host.read_input_into 1 data
+let read_on :
+  mut (vec u8) -> result ending io_error / alloc, fail oom, io, state, diverge :=
+  | line -> match host.read_input_into 1 line with
+    | err cause -> err cause
+    | ok 0      -> ok input_end
+    | ok _ -> match vec.last line with
+      | some 10 -> (
+        let _ := vec.pop line;
+        ok line_feed
+      )
+      | _       -> read_on line
 
 // 見つからないプログラムは、toolが使うenvが127にする。
 let status_of : list string -> u8 / async, process, io, alloc, fail oom :=
@@ -92,5 +161,5 @@ let status_of : list string -> u8 / async, process, io, alloc, fail oom :=
       )
   )
 
-let add_word : command -> string -> command / alloc, fail oom :=
+let add_word : host.command -> string -> host.command / alloc, fail oom :=
   | start word -> with_argument word start

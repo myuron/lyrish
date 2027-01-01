@@ -1,35 +1,45 @@
 let env.core.(
   effect.(fail),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc),
   num.(u8),
   result.(ok),
-  text.(str, string),
+  text.(string),
 )
-let env.package.words.(words)
-let env.std.(list.(cons, list, nil), parse.(natural))
+let env.package.syntax.(bare, part, quoted)
+let env.std.(list, list.(cons, list, nil), parse.(natural), text)
 
-// 1行が求めていること。unreadableは、UTF-8でないために解釈できなかった行。
+// 1つのコマンドが求めていること。
 let {pub} action := (
   | nothing
   | leave
   | leave_with u8
   | bad_status string
   | run        (list string)
-  | unreadable
 )
 
-let {pub} parse : str -> action / alloc, fail oom :=
-  | line -> meaning (words line)
+let {pub} decide : list (list part) -> action / alloc, fail oom :=
+  | words -> meaning (list.map word_text words)
 
+let word_text : list part -> string / alloc, fail oom :=
+  | parts -> (
+    let texts := list.map part_text parts;
+    text.join "" texts
+  )
+
+let part_text : part -> string :=
+  | bare text   -> text
+  | quoted text -> text
+
+// クォートを取り除いた後の単語で決まるので、"exit"もexitとして働く。
 let meaning : list string -> action / alloc, fail oom :=
   | nil                 -> nothing
   | cons ("exit", args) -> leaving args
   | found               -> run found
 
-// 余分な引数は無視する。
+// 余分な引数は無視する。数値の前後の空白は、dashと同じく許す。
 let leaving : list string -> action / alloc, fail oom :=
   | nil -> leave
-  | cons (word, _) -> match natural 255 (string.view word) with
+  | cons (word, _) -> match natural 255 (text.trim (string.view word)) with
     | ok n when n < 256 -> leave_with (u8 n)
     | _                 -> bad_status word

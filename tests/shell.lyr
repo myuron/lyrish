@@ -11,6 +11,7 @@ let env.std.(
   host.(command, program, reason, tool, with_argument, with_environment, with_input),
   process,
   testing.(expect, it, suite),
+  text,
 )
 
 let main :=
@@ -55,12 +56,64 @@ let main :=
     with it "ends with 128 if it cannot read"
       expect (sh ".work/dev/app/main < /" "") "128 []"
     with it "asks at a terminal"
-      expect (sh "${terminal} | grep -q '> '" "exit\n") "0 []"
+      expect (sh "${terminal} | grep -q '^[$] '" "exit\n") "0 []"
     with it "stays at a terminal after a wrong exit"
       expect (
-        sh "${terminal} | grep -c '^> alive'" "exit abc\necho alive\nexit\n"
+        sh "${terminal} | grep -c '^[$] alive'" "exit abc\necho alive\nexit\n"
       ) "0 [1\n]"
       expect (sh "${terminal} > /dev/null" "exit abc\nexit\n") "2 []"
+    with it "takes quotes away from the words"
+      expect (ran "printf '[%s]' 'a  b' \"c\"'d' '' \\\"\n") "0 [[a  b][cd][][\"]]"
+      expect (ran "\"exit\" 3\n") "3 []"
+      expect (ran "e\\xit 4\n")   "4 []"
+      expect (ran "''\n")         "127 []"
+    with it "goes on with a command on the next line"
+      expect (ran "echo 'a\n\n b' c\necho \"d\\\ne\" \\\nf\n") "0 [a\n\n b c\nde f\n]"
+      expect (ran "ca\\\nt\necho a\n") "0 [echo a\n]"
+    with it "keeps carriage returns"
+      expect (ran "echo a\r\n")     "0 [a\r\n]"
+      expect (ran "echo 'a\r\n'\n") "0 [a\r\n\n]"
+      expect (ran "exit 3\r\n")     "3 []"
+    with it "refuses a quote without an end"
+      expect (
+        ran_with_errors "false\necho 'a\necho b\n"
+      ) "2 [lyrish: syntax error: unterminated quoted string\n]"
+      expect (ran "echo \"a")        "2 []"
+      expect (ran "echo \"a\\")      "2 []"
+      expect (ran "echo a\necho 'b") "2 [a\n]"
+    with it "takes a backslash at the end of the input"
+      expect (ran "echo a\\")    "0 [a\\\n]"
+      expect (ran "echo a\\\n")  "0 [a\n]"
+      expect (ran "false\n\\\n") "1 []"
+      expect (ran "exit 3\\\n")  "3 []"
+    with it "runs nothing of a command that is no text"
+      expect (
+        sh "printf \"echo 'a\\n\\377\\necho b\\n'\\necho c\\n\" | .work/dev/app/main" ""
+      ) "0 [c\n]"
+      expect (
+        sh "printf \"echo 'a\\n\\377\\n'\\n\" | .work/dev/app/main 2>&1" ""
+      ) "2 [lyrish: this command is no UTF-8 text\n]"
+    with it "asks for the rest of a command"
+      expect (
+        sh "${terminal} | grep -o '[$>] ' | tr -d '\\n'" "echo 'a\nb' \\\nc\nexit\n"
+      ) "0 [$ > > $ ]"
+      expect (sh "${terminal} > /dev/null" "echo 'a\n\u{4}") "2 []"
+    with it "asks on the error stream"
+      expect (
+        sh
+          "script -qec '.work/dev/app/main 2> /dev/null' /dev/null | grep -c '[$>] '"
+          "echo 'a\n'\nexit\n"
+      ) "1 [0\n]"
+    with it "reads a quote over ten thousand lines"
+      let lines := text.repeat 10000 "a b\n"
+      expect (ran "printf %s '${lines}'\n") "0 [${lines}]"
+    with it "ends after a command that the end of the input cuts off"
+      expect (sh "${terminal} > /dev/null" "false\n\\\n\u{4}exit 5\n")         "1 []"
+      expect (sh "${terminal} > /dev/null" "sh -c 'exit 7' \\\n\u{4}exit 5\n") "7 []"
+      expect (sh "${terminal} > /dev/null" "exit abc\\\n\u{4}exit 5\n")        "2 []"
+      expect (sh "${terminal} > /dev/null" "exit 3\\\n\u{4}exit 5\n")   "3 []"
+      expect (sh "${terminal} > /dev/null" "echo \\\nb\n\u{4}exit 5\n") "0 []"
+      expect (sh "${terminal} > /dev/null" "echo a\\\nb\nexit 5\n")     "5 []"
 
 // 疑似端末の中でlyrishを動かし、そのステータスで終わる。
 let terminal := "script -qec .work/dev/app/main /dev/null"

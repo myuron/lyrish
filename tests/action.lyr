@@ -1,11 +1,12 @@
 let env.core.(
-  effect.(fail),
+  effect.(diverge, fail),
   failure.(oom),
   mem.(alloc),
   text.(str, string),
 )
-let env.deps.app.action.(
-  action, bad_status, leave, leave_with, nothing, parse, run, unreadable
+let env.deps.app.(
+  action.(action, bad_status, decide, leave, leave_with, nothing, run),
+  syntax.(complete, fresh, input_end, parse),
 )
 let env.std.(testing.(expect, it, suite), text)
 
@@ -16,26 +17,47 @@ let main :=
       expect (shown "  ") "nothing"
     with it "runs any other words as a program"
       expect (shown "echo hello") "run echo|hello"
-      expect (shown "exits") "run exits"
+      expect (shown "exits")      "run exits"
+      expect (shown "''")         "run "
+    with it "joins the parts of a word"
+      expect (shown "a\"b c\"''d '' 'e\"'\\ ") "run ab cd||e\" "
     with it "leaves with the last status"
       expect (shown "exit") "leave"
     with it "leaves with a given status"
       expect (shown "exit 0")   "leave 0"
       expect (shown "exit 42")  "leave 42"
       expect (shown "exit 255") "leave 255"
+    with it "knows exit by the word without its quotes"
+      expect (shown "\"exit\"")    "leave"
+      expect (shown "e\\xit 4'2'") "leave 42"
+      expect (shown "'exit '")     "run exit "
+    with it "takes a status between blanks"
+      expect (shown "exit ' 3 '")       "leave 3"
+      expect (shown "exit 3\r")         "leave 3"
+      expect (shown "exit 7\u{b}")      "leave 7"
+      expect (shown "exit \u{c}7")      "leave 7"
+      expect (shown "exit '\t\n7\n\t'") "leave 7"
     with it "refuses a status that is none"
-      expect (shown "exit abc") "bad abc"
-      expect (shown "exit 256") "bad 256"
-      expect (shown "exit -1")  "bad -1"
+      expect (shown "exit abc")   "bad abc"
+      expect (shown "exit 256")   "bad 256"
+      expect (shown "exit -1")    "bad -1"
+      expect (shown "exit ''")    "bad "
+      expect (shown "exit ' '")   "bad  "
+      expect (shown "exit '3 4'") "bad 3 4"
+      expect (shown "exit +3")    "bad +3"
+      expect (shown "exit ' a '") "bad  a "
 
-let shown : str -> string / alloc, fail oom :=
-  | line -> match parse line with
-    | nothing         -> "nothing"
-    | unreadable      -> "unreadable"
-    | leave           -> "leave"
-    | leave_with n    -> "leave ${n}"
-    | bad_status word -> "bad ${word}"
-    | run found -> (
-      let all := text.join "|" found;
-      "run ${all}"
-    )
+let shown : str -> string / alloc, fail oom, diverge :=
+  | line -> match parse (fresh ()) input_end (str.bytes line) with
+    | complete words -> action_shown (decide words)
+    | _              -> "no command"
+
+let action_shown : action -> string / alloc, fail oom :=
+  | nothing         -> "nothing"
+  | leave           -> "leave"
+  | leave_with n    -> "leave ${n}"
+  | bad_status word -> "bad ${word}"
+  | run found -> (
+    let all := text.join "|" found;
+    "run ${all}"
+  )

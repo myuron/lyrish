@@ -1,0 +1,205 @@
+// 1つのコマンドを、OSに触れずに単語へ分ける。
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  result.(err, ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(list, list.(cons, list, nil))
+
+// 展開やグロブはクォートの有無で結果が変わるので、単語は文字列にせず部品のまま持つ。
+// 同じ種類の部品が続くことはある。空のquotedは、中身のないクォートだけを表す。
+let {pub} part := (
+  | bare   string
+  | quoted string
+)
+
+// 渡した行の後ろにあったもの。行そのものには改行を含めない。
+let {pub} ending := (
+  | line_feed
+  | input_end
+)
+
+let {pub} place := (
+  | outside
+  | in_single
+  | in_double
+)
+
+// 途中まで読んだコマンド。単語と部品は新しいものから並ぶ。partsが空なら単語の外にいる。
+// hollowは、開いているクォートにまだ部品がないこと。
+let {pub} draft := (
+  place    : place,
+  words    : list (list part),
+  parts    : list part,
+  hollow   : bool,
+  readable : bool,
+)
+
+// unclosedは、クォートの途中で入力が終わったこと。unreadableは、UTF-8でないこと。
+let {pub} parsed := (
+  | complete   (list (list part))
+  | unfinished draft
+  | unclosed
+  | unreadable
+)
+
+let {pub} fresh : () -> draft :=
+  | () ->
+    draft (
+      place    := outside,
+      words    := nil,
+      parts    := nil,
+      hollow   := false,
+      readable := true
+    )
+
+// コマンドの次の1行を、それまでの続きとして読む。UTF-8でない行があっても、残りの行を別の
+// コマンドとして実行しないように、コマンドの終わりまで読んでからunreadableを返す。
+let {pub} parse : draft -> ending -> bytes -> parsed / alloc, fail oom, diverge :=
+  | so_far ending line -> match so_far.place with
+    | outside   -> plain 0 0 line ending so_far
+    | in_single -> single 0 0 line ending so_far
+    | in_double -> double 0 0 line ending so_far
+
+let plain :
+  u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | from at line ending so_far when at < slice.len line -> (
+    match line[at] with
+      | 32 -> plain (at + 1) (at + 1) line ending (close (add_bare from at line so_far))
+      | 9  -> plain (at + 1) (at + 1) line ending (close (add_bare from at line so_far))
+      | 39 ->
+        single (at + 1) (at + 1) line ending (open_quote (add_bare from at line so_far))
+      | 34 ->
+        double (at + 1) (at + 1) line ending (open_quote (add_bare from at line so_far))
+      | 92 -> plain_escape from at line ending so_far
+      | _  -> plain from (at + 1) line ending so_far
+  )
+  | from at line _ so_far -> whole_command (add_bare from at line so_far)
+
+let whole_command : draft -> parsed / alloc, fail oom :=
+  | so_far -> (
+    let done := close so_far;
+    match done.readable with
+      | true  -> complete (list.reverse done.words)
+      | false -> unreadable
+  )
+
+// atには\がある。
+let plain_escape :
+  u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | from at line ending so_far when at + 1 < slice.len line -> (
+    let stop := after_tail (at + 2) line;
+    plain stop stop line ending (
+      add_quoted (at + 1) stop line "" (add_bare from at line so_far)
+    )
+  )
+  | from at line ending so_far -> (
+    let whole := add_bare from at line so_far;
+    match ending with
+      | input_end -> whole_command (add (quoted "\\") whole)
+      | line_feed -> unfinished (waiting outside whole)
+  )
+
+// UTF-8の1文字の、2バイト目から後ろを飛ばす。
+let after_tail : u32 -> bytes -> u32 :=
+  | at line when at < slice.len line -> (
+    match line[at] with
+      | octet when 128 ≤ octet ∧ octet < 192 -> after_tail (at + 1) line
+      | _                                    -> at
+  )
+  | at _ -> at
+
+let single :
+  u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | from at line ending so_far when at < slice.len line -> (
+    match line[at] with
+      | 39 -> plain (at + 1) (at + 1) line ending (close_quote from at line so_far)
+      | _  -> single from (at + 1) line ending so_far
+  )
+  | from at line ending so_far -> match ending with
+    | input_end -> unclosed
+    | line_feed -> unfinished (waiting in_single (add_quoted from at line "\n" so_far))
+
+let double :
+  u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | from at line ending so_far when at < slice.len line -> (
+    match line[at] with
+      | 34 -> plain (at + 1) (at + 1) line ending (close_quote from at line so_far)
+      | 92 -> double_escape from at line ending so_far
+      | _  -> double from (at + 1) line ending so_far
+  )
+  | from at line ending so_far -> match ending with
+    | input_end -> unclosed
+    | line_feed -> unfinished (waiting in_double (add_quoted from at line "\n" so_far))
+
+// atには\がある。
+let double_escape :
+  u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | from at line ending so_far when at + 1 < slice.len line -> (
+    match line[at + 1] with
+      | octet when octet = 34 ∨ octet = 36 ∨ octet = 92 ∨ octet = 96 ->
+        double (at + 1) (at + 2) line ending (add_run from at line so_far)
+      | _ -> double from (at + 1) line ending so_far
+  )
+  | from at line ending so_far -> match ending with
+    | input_end -> unclosed
+    | line_feed -> unfinished (waiting in_double (add_run from at line so_far))
+
+let waiting : place -> draft -> draft :=
+  | place so_far -> draft (..so_far, place := place)
+
+let close : draft -> draft / alloc, fail oom :=
+  | so_far -> match so_far.parts with
+    | nil   -> draft (..so_far, place := outside, parts := nil)
+    | parts -> (
+      let words := cons (list.reverse parts, so_far.words);
+      draft (..so_far, place := outside, words := words, parts := nil)
+    )
+
+let open_quote : draft -> draft :=
+  | so_far -> draft (..so_far, hollow := true)
+
+// "$@"と"$@"""のように、空の部品の有無で結果が変わる展開があるので、中身のあるクォートには
+// 空の部品を足さない。
+let close_quote : u32 -> u32 -> bytes -> draft -> draft / alloc, fail oom :=
+  | from to line so_far when from < to -> add_quoted from to line "" so_far
+  | _ _ _ so_far -> match so_far.hollow with
+    | true  -> add (quoted "") so_far
+    | false -> so_far
+
+let add_bare : u32 -> u32 -> bytes -> draft -> draft / alloc, fail oom :=
+  | from to line so_far when from < to -> match text_at from to line with
+    | ok text -> add (bare "${text}") so_far
+    | err _   -> spoil so_far
+  | _ _ _ so_far -> so_far
+
+let add_run : u32 -> u32 -> bytes -> draft -> draft / alloc, fail oom :=
+  | from to line so_far when from < to -> add_quoted from to line "" so_far
+  | _ _ _ so_far -> so_far
+
+let add_quoted : u32 -> u32 -> bytes -> str -> draft -> draft / alloc, fail oom :=
+  | from to line behind so_far -> match text_at from to line with
+    | ok text -> add (quoted "${text}${behind}") so_far
+    | err _   -> spoil so_far
+
+let add : part -> draft -> draft / alloc, fail oom :=
+  | next so_far -> (
+    let parts := cons (next, so_far.parts);
+    draft (..so_far, parts := parts, hollow := false)
+  )
+
+let spoil : draft -> draft :=
+  | so_far -> draft (..so_far, readable := false)
+
+let text_at : u32 -> u32 -> bytes -> result str () :=
+  | from to line when from ≤ to ∧ to ≤ slice.len line -> (
+    match str.from_utf8 line[from..to] with
+      | ok text -> ok text
+      | err _   -> err ()
+  )
+  | _ _ _ -> err ()

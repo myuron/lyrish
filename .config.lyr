@@ -13,7 +13,7 @@ let built   := task (name := "build", action := product)
 let steps   := [
   task (name := "lint", action := lint),
   built,
-  task (name := "test_words",    action := test "tests/words.lyr"),
+  task (name := "test_syntax",   action := test "tests/syntax.lyr"),
   task (name := "test_action",   action := test "tests/action.lyr"),
   task (name := "test_terminal", action := test "tests/terminal.lyr"),
   task (name := "test_shell",    action := test "tests/shell.lyr", after := [built]),
