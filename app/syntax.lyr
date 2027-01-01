@@ -4,7 +4,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail),
   failure.(oom),
-  mem.(alloc),
+  mem.(alloc, ref),
   num.(u32),
   result.(err, ok, result),
   text.(bytes, str, string),
@@ -77,9 +77,15 @@ let plain :
       | 34 ->
         double (at + 1) (at + 1) line ending (open_quote (add_bare from at line so_far))
       | 92 -> plain_escape from at line ending so_far
-      | _  -> plain from (at + 1) line ending so_far
+      | 35 when from = at ∧ outside_words so_far = true -> whole_command so_far
+      | _ -> plain from (at + 1) line ending so_far
   )
   | from at line _ so_far -> whole_command (add_bare from at line so_far)
+
+let outside_words : ref draft -> bool :=
+  | so_far -> match so_far.parts with
+    | nil -> true
+    | _   -> false
 
 let whole_command : draft -> parsed / alloc, fail oom :=
   | so_far -> (
@@ -193,8 +199,12 @@ let add : part -> draft -> draft / alloc, fail oom :=
     draft (..so_far, parts := parts, hollow := false)
   )
 
-let spoil : draft -> draft :=
-  | so_far -> draft (..so_far, readable := false)
+// 読めない部分も単語の一部なので、代わりに空の部品を置く。置かないと、直後の#をコメントと誤る。
+let spoil : draft -> draft / alloc, fail oom :=
+  | so_far -> (
+    let marked := add (quoted "") so_far;
+    draft (..marked, readable := false)
+  )
 
 let text_at : u32 -> u32 -> bytes -> result str () :=
   | from to line when from ≤ to ∧ to ≤ slice.len line -> (

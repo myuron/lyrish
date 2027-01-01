@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 概要
 
-lyrishは、関数型のシステムプログラミング言語[Lyren](https://github.com/lyren-lang/lyren)で書くシェル。POSIX sh互換を目指す。現在は、クォートと行の継続を解釈してコマンドを1つずつ実行するだけで、展開、変数の代入、コメント、パイプ、リダイレクト、`cd`は未実装。
+lyrishは、関数型のシステムプログラミング言語[Lyren](https://github.com/lyren-lang/lyren)で書くシェル。POSIX sh互換を目指す。現在は、クォート、行の継続、コメントを解釈してコマンドを1つずつ実行するだけで、展開、変数の代入、パイプ、リダイレクト、`cd`は未実装。
 
 ## コマンド
 

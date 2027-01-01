@@ -67,6 +67,16 @@ let main :=
       expect (ran "\"exit\" 3\n") "3 []"
       expect (ran "e\\xit 4\n")   "4 []"
       expect (ran "''\n")         "127 []"
+    with it "ignores comments"
+      expect (ran "echo a # b\necho a#b '#' # 'c\n") "0 [a\na#b #\n]"
+      expect (ran "false\n# a\n \t# 'b\\\n") "1 []"
+      expect (ran "exit 3 # a\necho b\n") "3 []"
+      expect (
+        sh "printf \"echo a # \\377\\necho b\\n\" | .work/dev/app/main 2>&1" ""
+      ) "0 [a\nb\n]"
+      expect (
+        sh "printf \"'\\377'#'\\necho b\\n'\\necho c\\n\" | .work/dev/app/main" ""
+      ) "0 [c\n]"
     with it "goes on with a command on the next line"
       expect (ran "echo 'a\n\n b' c\necho \"d\\\ne\" \\\nf\n") "0 [a\n\n b c\nde f\n]"
       expect (ran "ca\\\nt\necho a\n") "0 [echo a\n]"
