@@ -1,11 +1,11 @@
-// ;で区切ったコマンドのリストを、OSに触れずにコマンドと単語へ分ける。
+// ;、&&、||でつないだコマンドのリストを、OSに触れずにコマンドと単語へ分ける。
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
   effect.(diverge, fail),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u32),
+  num.(u8, u32),
   result.(err, ok, result),
   text.(bytes, str, string),
 )
@@ -24,30 +24,48 @@ let {pub} ending := (
   | input_end
 )
 
+let {pub} operator := (
+  | semicolon
+  | and_if
+  | or_if
+)
+
+// behindは、コマンドの前にある演算子。リストの最初のコマンドは、;の後ろと同じく必ず実行するので
+// semicolonにする。
+let {pub} entry := (
+  behind : operator,
+  words  : list (list part),
+)
+
+// halfwayは、&&か||の1文字目の後ろで行が継続していること。
 let {pub} place := (
   | outside
   | in_single
   | in_double
+  | halfway operator
 )
 
 // 途中まで読んだリスト。コマンド、単語、部品は新しいものから並ぶ。partsが空なら単語の外にいる。
+// behindは、読んでいるコマンドの前にある演算子。
 // hollowは、開いているクォートにまだ部品がないこと。
 let {pub} draft := (
   place    : place,
-  commands : list (list (list part)),
+  commands : list entry,
+  behind   : operator,
   words    : list (list part),
   parts    : list part,
   hollow   : bool,
   readable : bool,
 )
 
-// unclosedは、クォートの途中で入力が終わったこと。misplacedは、;の前にコマンドがないこと。
-// unreadableは、UTF-8でないこと。
+// unclosedは、クォートの途中で入力が終わったこと。misplacedは、その演算子の前にコマンドがないこと。
+// cut_shortは、&&か||の後ろのコマンドを待つ間に入力が終わったこと。unreadableは、UTF-8でないこと。
 let {pub} parsed := (
-  | complete   (list (list (list part)))
+  | complete   (list entry)
   | unfinished draft
   | unclosed
-  | misplaced
+  | cut_short
+  | misplaced  operator
   | unreadable
 )
 
@@ -56,6 +74,7 @@ let {pub} fresh : () -> draft :=
     draft (
       place    := outside,
       commands := nil,
+      behind   := semicolon,
       words    := nil,
       parts    := nil,
       hollow   := false,
@@ -66,9 +85,10 @@ let {pub} fresh : () -> draft :=
 // リストとして実行しないように、リストの終わりまで読んでからunreadableを返す。
 let {pub} parse : draft -> ending -> bytes -> parsed / alloc, fail oom, diverge :=
   | so_far ending line -> match so_far.place with
-    | outside   -> plain 0 0 line ending so_far
-    | in_single -> single 0 0 line ending so_far
-    | in_double -> double 0 0 line ending so_far
+    | outside       -> plain 0 0 line ending so_far
+    | in_single     -> single 0 0 line ending so_far
+    | in_double     -> double 0 0 line ending so_far
+    | halfway found -> second_half found line ending so_far
 
 let plain :
   u32 -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
@@ -81,32 +101,96 @@ let plain :
       | 34 ->
         double (at + 1) (at + 1) line ending (open_quote (add_bare from at line so_far))
       | 92 -> plain_escape from at line ending so_far
-      | 59 -> end_command (at + 1) line ending (close (add_bare from at line so_far))
-      | 35 when from = at ∧ outside_words so_far = true -> whole_list so_far
+      | 59 ->
+        end_command semicolon (at + 1) line ending (
+          close (add_bare from at line so_far)
+        )
+      | 38 -> first_half and_if from at line ending so_far
+      | 124 -> first_half or_if  from at line ending so_far
+      | 35 when from = at ∧ outside_words so_far = true -> end_line ending so_far
       | _ -> plain from (at + 1) line ending so_far
   )
-  | from at line _ so_far -> whole_list (add_bare from at line so_far)
+  | from at line ending so_far -> end_line ending (add_bare from at line so_far)
+
+// atには&か|がある。2つ並ばなければ、ふつうの文字として単語に入る。
+let first_half :
+  operator -> u32 -> u32 -> bytes -> ending -> draft ->
+    parsed / alloc, fail oom, diverge :=
+  | found from at line ending so_far when at + 1 < slice.len line -> (
+    match line[at + 1] with
+      | octet when octet = octet_of found ->
+        end_command found (at + 2) line ending (close (add_bare from at line so_far))
+      | 92 when at + 2 = slice.len line ∧ goes_on ending = true ->
+        unfinished (waiting (halfway found) (add_bare from at line so_far))
+      | _ -> plain from (at + 1) line ending so_far
+  )
+  | _ from at line ending so_far -> plain from (at + 1) line ending so_far
+
+let second_half :
+  operator -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | found line ending so_far when 0 < slice.len line -> (
+    match line[0] with
+      | octet when octet = octet_of found ->
+        end_command found 1 line ending (close so_far)
+      | 92 when slice.len line = 1 ∧ goes_on ending = true -> unfinished so_far
+      | _ -> plain 0 0 line ending (add (bare (half_text found)) so_far)
+  )
+  | found line ending so_far ->
+    plain 0 0 line ending (add (bare (half_text found)) so_far)
+
+let octet_of : operator -> u8 :=
+  | semicolon -> 59
+  | and_if    -> 38
+  | or_if     -> 124
+
+let half_text : operator -> string / alloc, fail oom :=
+  | semicolon -> ";"
+  | and_if    -> "&"
+  | or_if     -> "|"
+
+let goes_on : ending -> bool :=
+  | line_feed -> true
+  | input_end -> false
 
 let outside_words : ref draft -> bool :=
   | so_far -> match so_far.parts with
     | nil -> true
     | _   -> false
 
-// atは;の次。so_farでは、;の前の単語が終わっている。
+// atは演算子の次。so_farでは、演算子の前の単語が終わっている。
 let end_command :
-  u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
-  | at line ending so_far -> match without_words so_far with
-    | true  -> misplaced
-    | false -> plain at at line ending (close_command so_far)
+  operator -> u32 -> bytes -> ending -> draft -> parsed / alloc, fail oom, diverge :=
+  | found at line ending so_far -> match without_words so_far with
+    | true  -> misplaced found
+    | false -> (
+      let closed := close_command so_far;
+      plain at at line ending (draft (..closed, behind := found))
+    )
 
 let without_words : ref draft -> bool :=
   | so_far -> match so_far.words with
     | nil -> true
     | _   -> false
 
+// &&か||の後ろでは、コマンドが来るまで次の行へ続く。
+let end_line : ending -> draft -> parsed / alloc, fail oom :=
+  | ending so_far -> (
+    let done := close so_far;
+    match awaits_command done with
+      | false -> whole_list done
+      | true  -> match ending with
+        | line_feed -> unfinished (waiting outside done)
+        | input_end -> cut_short
+  )
+
+let awaits_command : ref draft -> bool :=
+  | so_far -> match so_far.behind with
+    | semicolon -> false
+    | _         -> without_words so_far
+
 let whole_list : draft -> parsed / alloc, fail oom :=
   | so_far -> (
-    let done := close_command (close so_far);
+    let done := close_command so_far;
     match done.readable with
       | true  -> complete (list.reverse done.commands)
       | false -> unreadable
@@ -124,7 +208,7 @@ let plain_escape :
   | from at line ending so_far -> (
     let whole := add_bare from at line so_far;
     match ending with
-      | input_end -> whole_list (add (quoted "\\") whole)
+      | input_end -> end_line input_end (add (quoted "\\") whole)
       | line_feed -> unfinished (waiting outside whole)
   )
 
@@ -188,7 +272,8 @@ let close_command : draft -> draft / alloc, fail oom :=
   | so_far -> match so_far.words with
     | nil   -> draft (..so_far, words := nil)
     | words -> (
-      let commands := cons (list.reverse words, so_far.commands);
+      let whole    := entry (behind := so_far.behind, words := list.reverse words);
+      let commands := cons (whole, so_far.commands);
       draft (..so_far, commands := commands, words := nil)
     )
 

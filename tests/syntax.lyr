@@ -1,4 +1,4 @@
-// コマンドは;、単語は|で区切り、クォートされた部品は[]で囲んで表す。
+// コマンドは前にある演算子、単語は|で区切り、クォートされた部品は[]で囲んで表す。
 let env.core.(
   array.(slice, vec),
   effect.(diverge, fail, state),
@@ -9,10 +9,11 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.deps.app.syntax.(
-  bare, complete, draft, ending, fresh, input_end, line_feed, misplaced, parse, parsed,
-  part, quoted, unclosed, unfinished, unreadable,
+  and_if, bare, complete, cut_short, draft, ending, entry, fresh, input_end, line_feed,
+  misplaced, operator, or_if, parse, parsed, part, quoted, semicolon, unclosed,
+  unfinished, unreadable,
 )
-let env.std.(list, list.(list), testing.(expect, it, suite), text)
+let env.std.(list, list.(cons, list, nil), testing.(expect, it, suite), text)
 
 let main :=
   | () -> with suite
@@ -112,17 +113,17 @@ let main :=
     with it "keeps a semicolon in quotes"
       expect (shown "'a;b' \"c;d\" e\\;f") "[a;b]|[c;d]|e[;]f"
     with it "misses a command before a semicolon"
-      expect (shown ";")       "misplaced"
-      expect (shown " \t; a")  "misplaced"
-      expect (shown "a; ; b")  "misplaced"
-      expect (shown "a;;")     "misplaced"
-      expect (shown "a;;b")    "misplaced"
-      expect (shown "; # a")   "misplaced"
-      expect (shown "a; ; 'b") "misplaced"
-      expect (shown "'a\nb'; ; c") "misplaced"
-      expect (shown "a;\\\n;")     "misplaced"
-      expect (shown "\\\n;")       "misplaced"
-      expect (shown "a; \u{0};;b") "misplaced"
+      expect (shown ";")       "misplaced ;"
+      expect (shown " \t; a")  "misplaced ;"
+      expect (shown "a; ; b")  "misplaced ;"
+      expect (shown "a;;")     "misplaced ;"
+      expect (shown "a;;b")    "misplaced ;"
+      expect (shown "; # a")   "misplaced ;"
+      expect (shown "a; ; 'b") "misplaced ;"
+      expect (shown "'a\nb'; ; c") "misplaced ;"
+      expect (shown "a;\\\n;")     "misplaced ;"
+      expect (shown "\\\n;")       "misplaced ;"
+      expect (shown "a; \u{0};;b") "misplaced ;"
     with it "joins lines around a semicolon"
       expect (shown "a; \\\nb")     "a ; b"
       expect (shown "a\\\n;b")      "a ; b"
@@ -165,6 +166,85 @@ let main :=
       expect (shown "\\\u{0}") "unreadable"
     with it "misses a quote in a command that is no UTF-8 text"
       expect (shown "'\u{0}\n") "unclosed"
+    operators ()
+
+let operators :=
+  | () ->
+    with it "parts commands at && and ||"
+      expect (shown "a b && c")       "a|b && c"
+      expect (shown "a || b c")       "a || b|c"
+      expect (shown "a&&b||c;d")      "a && b || c ; d"
+      expect (shown "a || b && c;")   "a || b && c"
+      expect (shown "'a'&&\"b\"||''") "[a] && [b] || []"
+      expect (shown "a\t&&\tb #c&&d") "a && b"
+      expect (shown "a&&#b\nc")       "a && c"
+      expect (shown "a; b && c")      "a ; b && c"
+    with it "keeps && and || in quotes"
+      expect (shown "'a&&b' \"c||d\"") "[a&&b]|[c||d]"
+      expect (shown "\\&&b \\||c")     "[&]&b|[|]|c"
+      expect (shown "a&\\& b|\\|")     "a&[&]|b|[|]"
+      expect (shown "a&'&'b|\"|\"")    "a&[&]b|[|]"
+      expect (shown "&'\n&'") "&[\n][&]"
+    with it "keeps a single & or | in a word"
+      expect (shown "a & b&c &") "a|&|b&c|&"
+      expect (shown "a&&&b")     "a && &b"
+      expect (shown "a&#b & &")  "a&#b|&|&"
+      expect (shown "a&;b")      "a& ; b"
+      expect (shown "a\u{7c}\u{7c}\u{7c}b") "a || |b"
+      expect (shown "a&|b|&c") "a&|b|&c"
+    with it "goes on behind && and || on the next line"
+      expect (shown "a &&\nb\nc") "a && b"
+      expect (shown "a ||\nb\nc") "a || b"
+      expect (shown "a&&\n\n \t\n# b\n  # c && d\ne||#f\ng") "a && e || g"
+      expect (shown "a && b\n|| c") "a && b"
+      expect (shown "a &&\n'b\nc' ||\nd") "a && [b\n][c] || d"
+      expect (shown "a;\nb") "a"
+    with it "joins lines around && and ||"
+      expect (shown "a && \\\nb")  "a && b"
+      expect (shown "a &&\\\n\nb") "a && b"
+      expect (shown "a \\\n&& b")  "a && b"
+      expect (shown "a&&b\\\nc")   "a && bc"
+    with it "joins lines inside && and ||"
+      expect (shown "a&\\\n&b")   "a && b"
+      expect (shown "a |\\\n| b") "a || b"
+      expect (shown "a &\\\n\\\n\\\n&\nb") "a && b"
+      expect (shown "&\\\n& b")   "misplaced &&"
+      expect (shown "a;|\\\n| b") "misplaced ||"
+    with it "keeps a single & or | before a joined line"
+      expect (shown "a&\\\nb")         "a&b"
+      expect (shown "a |\\\n b")       "a|||b"
+      expect (shown "a &\\\n#b")       "a|&#b"
+      expect (shown "a &\\\n|\\\n| b") "a|& || b"
+      expect (shown "a &\\\n\nb")      "a|&"
+      expect (shown "a &\\\n")         "a|&"
+      expect (shown "a &\\\n\\")       "a|&[\\]"
+      expect (shown "a &\\")       "a|&[\\]"
+      expect (shown "a &\\\n\\&b") "a|&[&]b"
+      expect (shown "a &\\b\nc")   "a|&[b]"
+      expect (shown "a |\\\n\\|b\nc") "a||[|]b"
+    with it "misses a command before && or ||"
+      expect (shown "&& a")        "misplaced &&"
+      expect (shown "|| a")        "misplaced ||"
+      expect (shown "a && || b")   "misplaced ||"
+      expect (shown "a||&&b")      "misplaced &&"
+      expect (shown "a; && b")     "misplaced &&"
+      expect (shown "a && ; b")    "misplaced ;"
+      expect (shown "a ||\n\n; b") "misplaced ;"
+      expect (shown "a &&\n&& 'b") "misplaced &&"
+      expect (shown "\u{0} && || b") "misplaced ||"
+    with it "misses a command behind && or ||"
+      expect (shown "a &&")        "cut short"
+      expect (shown "a || ")       "cut short"
+      expect (shown "a &&\n")      "cut short"
+      expect (shown "a ||\n\n# b") "cut short"
+      expect (shown "a && # b")    "cut short"
+      expect (shown "a; b && c ||\\\n") "cut short"
+      expect (shown "\u{0} &&") "cut short"
+      expect (shown "a && 'b") "unclosed"
+      expect (shown "a && \\") "a && [\\]"
+    with it "refuses a list over several lines that is no UTF-8 text"
+      expect (shown "\u{0} &&\nb") "unreadable"
+      expect (shown "a ||\n\u{0}") "unreadable"
 
 // 1行ずつ渡し、最初に決まった結果を返す。
 let shown : str -> string / alloc, fail oom, diverge, state :=
@@ -176,13 +256,14 @@ let fed : draft -> str -> string / alloc, fail oom, diverge, state :=
       | some (line, rest) -> (parsed_line so_far line_feed line,   rest)
       | none              -> (parsed_line so_far input_end script, "");
     match result with
-      | complete found  -> (
-        let all := list.map command_shown found;
-        text.join " ; " all
-      )
+      | complete found  -> list_shown found
       | unfinished more -> fed more rest
-      | unclosed   -> "unclosed"
-      | misplaced  -> "misplaced"
+      | unclosed        -> "unclosed"
+      | cut_short       -> "cut short"
+      | misplaced found -> (
+        let sign := sign_of found;
+        "misplaced ${sign}"
+      )
       | unreadable -> "unreadable"
   )
 
@@ -203,6 +284,27 @@ let spoiled : u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state, diver
     spoiled (at + 1) line data
   )
   | _ _ _ -> ()
+
+let list_shown : list entry -> string / alloc, fail oom :=
+  | nil -> ""
+  | cons (first, others) -> (
+    let start := match first.behind with
+      | semicolon -> command_shown first.words
+      | _         -> "first behind an operator";
+    list.fold add_entry start others
+  )
+
+let add_entry : string -> entry -> string / alloc, fail oom :=
+  | so_far next -> (
+    let sign    := sign_of next.behind;
+    let command := command_shown next.words;
+    "${so_far} ${sign} ${command}"
+  )
+
+let sign_of : operator -> str :=
+  | semicolon -> ";"
+  | and_if    -> "&&"
+  | or_if     -> "||"
 
 let command_shown : list (list part) -> string / alloc, fail oom :=
   | words -> (

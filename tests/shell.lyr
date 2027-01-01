@@ -157,6 +157,70 @@ let main :=
       expect (sh "${terminal} > /dev/null" "exit 3\\\n\u{4}exit 5\n")   "3 []"
       expect (sh "${terminal} > /dev/null" "echo \\\nb\n\u{4}exit 5\n") "0 []"
       expect (sh "${terminal} > /dev/null" "echo a\\\nb\nexit 5\n")     "5 []"
+    operators ()
+
+let operators :=
+  | () ->
+    with it "runs a command behind && and || by the status before it"
+      expect (ran "true && echo a\nfalse && echo b\n")  "1 [a\n]"
+      expect (ran "true || echo a\nfalse || echo b\n")  "0 [b\n]"
+      expect (ran "lyrish_no_such_program || echo a\n") "0 [a\n]"
+      expect (ran "echo a&&echo b||echo c\n")    "0 [a\nb\n]"
+      expect (ran "echo 'a&&b' \\&\\& 'c||d'\n") "0 [a&&b && c||d\n]"
+    with it "groups && and || from the left"
+      expect (ran "false && echo a || echo b\n") "0 [b\n]"
+      expect (ran "true || echo a && echo b\n")  "0 [b\n]"
+      expect (ran "true || echo a || echo b\n")  "0 []"
+      expect (ran "false && echo a && echo b\n") "1 []"
+    with it "binds ; less tightly than && and ||"
+      expect (ran "false && echo a || echo b; echo c\n") "0 [b\nc\n]"
+      expect (ran "false && echo a; echo b\n") "0 [b\n]"
+      expect (ran "true || echo a; echo b\n")  "0 [b\n]"
+      expect (ran "false; true && echo a\n")   "0 [a\n]"
+    with it "keeps the status of the last command that ran"
+      expect (ran "sh -c 'exit 7' && echo a\n") "7 []"
+      expect (ran "sh -c 'exit 7' && echo a\nexit\n") "7 []"
+      expect (ran "true && sh -c 'exit 7' || sh -c 'exit 8' && echo a\n") "8 []"
+    with it "obeys exit only if it runs"
+      expect (ran "false && exit 3\necho a\n") "0 [a\n]"
+      expect (ran "true || exit 3; echo a\n")  "0 [a\n]"
+      expect (ran "true && exit 3\necho a\n")  "3 []"
+      expect (ran "false || exit\necho a\n")   "1 []"
+      expect (ran "false && exit abc\n")       "1 []"
+      expect (ran "exit abc || echo a\n")      "2 []"
+    with it "reads on behind && and ||"
+      expect (ran "echo a &&\n\n \t\n# b\necho c ||\necho d\necho e\n") "0 [a\nc\ne\n]"
+      expect (ran "echo a &\\\n& echo b\nfalse |\\\n| echo c\n") "0 [a\nb\nc\n]"
+      expect (
+        sh "${terminal} | grep -o '[$>] ' | tr -d '\\n'" "true &&\n\n# a\ntrue\nexit\n"
+      ) "0 [$ > > > $ ]"
+    with it "runs nothing of a list with a misplaced && or ||"
+      expect (
+        ran_with_errors "echo a; && echo b\necho c\n"
+      ) "2 [lyrish: syntax error: unexpected \"&&\"\n]"
+      expect (
+        ran_with_errors "echo a && || echo b\necho c\n"
+      ) "2 [lyrish: syntax error: unexpected \"||\"\n]"
+      expect (
+        ran_with_errors "echo a && ; echo b\necho c\n"
+      ) "2 [lyrish: syntax error: unexpected \";\"\n]"
+      expect (ran "echo a\n&& echo b\n") "2 [a\n]"
+    with it "refuses && and || at the end of the input"
+      expect (
+        ran_with_errors "echo a &&"
+      ) "2 [lyrish: syntax error: unexpected end of file\n]"
+      expect (
+        ran_with_errors "echo a ||\n# b\n"
+      ) "2 [lyrish: syntax error: unexpected end of file\n]"
+      expect (sh "${terminal} > /dev/null" "echo a &&\n\u{4}exit 5\n") "2 []"
+    with it "drops a list with a misplaced && or || at a terminal"
+      expect (
+        sh "${terminal} | grep -c '^gone'" "echo gone; echo gone &&\n|| a\nexit\n"
+      ) "1 [0\n]"
+      expect (
+        sh "${terminal} | grep -c '^[$] alive'" "&& echo gone\necho alive\nexit\n"
+      ) "0 [1\n]"
+      expect (sh "${terminal} > /dev/null" "true && ||\nexit\n") "2 []"
 
 // 疑似端末の中でlyrishを動かし、そのステータスで終わる。
 let terminal := "script -qec .work/dev/app/main /dev/null"

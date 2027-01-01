@@ -48,7 +48,7 @@ let main :=
 
 let shown : str -> string / alloc, fail oom, diverge :=
   | line -> match parse (fresh ()) input_end (str.bytes line) with
-    | complete (cons (words, nil)) -> action_shown (decide words)
+    | complete (cons (found, nil)) -> action_shown (decide found.words)
     | _                            -> "no command"
 
 let action_shown : action -> string / alloc, fail oom :=

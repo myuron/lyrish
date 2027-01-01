@@ -7,14 +7,15 @@ let env.core.(
   option.(none, option, some),
   result.(err, ok, result),
   task.(async),
-  text.(string),
+  text.(str, string),
   array.(vec),
 )
 let env.package.(
   action.(bad_status, decide, leave, leave_with, nothing, run),
   syntax.(
-    complete, draft, ending, fresh, input_end, line_feed, misplaced, parse, parsed,
-    part, unclosed, unfinished, unreadable
+    and_if, complete, cut_short, draft, ending, entry, fresh, input_end, line_feed,
+    misplaced, operator, or_if, parse, parsed, part, semicolon, unclosed, unfinished,
+    unreadable
   ),
   terminal.(input_is_terminal),
 )
@@ -60,20 +61,28 @@ let step := (
 )
 
 let carried_out :
-  bool -> u8 -> option (list (list (list part))) ->
-    step / async, process, io, alloc, fail oom :=
+  bool -> u8 -> option (list entry) -> step / async, process, io, alloc, fail oom :=
   | _ _ none -> (
     host.warn "lyrish: this command is no UTF-8 text";
     go_on 2
   )
   | asks last (some found) -> run_list asks last found
 
-let run_list :
-  bool -> u8 -> list (list (list part)) -> step / async, process, io, alloc, fail oom :=
+let run_list : bool -> u8 -> list entry -> step / async, process, io, alloc, fail oom :=
   | _ last nil -> go_on last
-  | asks last (cons (words, others)) -> match run_command asks last words with
-    | go_on n -> run_list asks n others
-    | other   -> other
+  | asks last (cons (found, others)) -> match wanted found.behind last with
+    | false -> run_list asks last others
+    | true  -> match run_command asks last found.words with
+      | go_on n -> run_list asks n others
+      | other   -> other
+
+// 飛ばしたコマンドはlastを変えないので、直前のlastだけを見れば左結合になる。
+let wanted : operator -> u8 -> bool :=
+  | semicolon _ -> true
+  | and_if 0    -> true
+  | and_if _    -> false
+  | or_if 0     -> false
+  | or_if _     -> true
 
 let run_command :
   bool -> u8 -> list (list part) -> step / async, process, io, alloc, fail oom :=
@@ -94,7 +103,7 @@ let run_command :
 // 入力が終わったかどうか。refusedは、端末で構文エラーの行を捨てたこと。
 // brokenは、シェルが続けられずに終わるときのステータス。
 let found := (
-  | commands (option (list (list (list part))), bool)
+  | commands (option (list entry), bool)
   | refused
   | input_over
   | broken   u8
@@ -115,16 +124,26 @@ let settled :
   | _ cut _ (complete found)      -> commands (some found, cut)
   | _ cut _ unreadable            -> commands (none, cut)
   | asks _ line (unfinished more) -> rest asks line more
-  | _ _ _ unclosed     -> (
+  | _ _ _ unclosed  -> (
     host.warn "lyrish: syntax error: unterminated quoted string";
     broken 2
   )
-  | asks _ _ misplaced -> (
-    host.warn "lyrish: syntax error: unexpected \";\"";
+  | _ _ _ cut_short -> (
+    host.warn "lyrish: syntax error: unexpected end of file";
+    broken 2
+  )
+  | asks _ _ (misplaced found) -> (
+    let sign := sign_of found;
+    host.warn "lyrish: syntax error: unexpected \"${sign}\"";
     match asks with
       | true  -> refused
       | false -> broken 2
   )
+
+let sign_of : operator -> str :=
+  | semicolon -> ";"
+  | and_if    -> "&&"
+  | or_if     -> "||"
 
 // 端末では、入力が終わった後にもう一度読むと続きを待ってしまうので、終わったことを伝える。
 let rest :
