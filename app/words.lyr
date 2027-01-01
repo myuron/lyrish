@@ -1,0 +1,14 @@
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+
+// 行を空白で区切った単語の並び。
+let {pub} words : str -> list string / alloc, fail oom :=
+  | line -> list.reverse (text.words push nil line)
+
+let push : list string -> str -> list string / alloc, fail oom :=
+  | found word -> cons ("${word}", found)

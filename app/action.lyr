@@ -1,0 +1,34 @@
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8),
+  result.(ok),
+  text.(str, string),
+)
+let env.package.words.(words)
+let env.std.(list.(cons, list, nil), parse.(natural))
+
+// 1行が求めていること。
+let {pub} action := (
+  | nothing
+  | leave
+  | leave_with u8
+  | bad_status string
+  | run        (list string)
+)
+
+let {pub} parse : str -> action / alloc, fail oom :=
+  | line -> meaning (words line)
+
+let meaning : list string -> action / alloc, fail oom :=
+  | nil                 -> nothing
+  | cons ("exit", args) -> leaving args
+  | found               -> run found
+
+// 余分な引数は無視する。
+let leaving : list string -> action / alloc, fail oom :=
+  | nil -> leave
+  | cons (word, _) -> match natural 255 (string.view word) with
+    | ok n when n < 256 -> leave_with (u8 n)
+    | _                 -> bad_status word

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 概要
 
-lyrishは、関数型のシステムプログラミング言語[Lyren](https://github.com/lyren-lang/lyren)で書くシェル。現在は`lyr init`の雛形だけで、シェルの機能は未実装。
+lyrishは、関数型のシステムプログラミング言語[Lyren](https://github.com/lyren-lang/lyren)で書くシェル。POSIX sh互換を目指す。現在は、1行を空白で区切って実行するだけで、クォート、展開、パイプ、リダイレクト、`cd`は未実装。
 
 ## コマンド
 
@@ -15,8 +15,8 @@ lyr task check                # lint・ビルド・テスト(コミット前に�
 lyr check                     # 実行せずに型などを検査
 lyr run                       # devプロファイルでビルドして実行
 lyr build --profile release   # .work/release/app/main に出力(devは .work/dev/app/main)
-lyr test                      # 宣言済みのテストをすべて実行
-lyr test tests/greeting.lyr   # 1ファイルだけ実行
+lyr build && lyr test         # 宣言済みのテストをすべて実行
+lyr test tests/words.lyr      # 1ファイルだけ実行
 lyr fmt --write               # Lyrenコードを整形
 nix fmt                       # Nixファイルを整形
 ```
@@ -28,10 +28,14 @@ CI(`.github/workflows/ci.yml`)は`lyr task check`に加えて、flakeの評価�
 ## 構成
 
 - ルートの`.config.lyr`がワークスペース定義で、メンバー、プロファイル、タスク、方言(`full`)を宣言する。各パッケージのターゲットは`app/.config.lyr`のような個別の`.config.lyr`に書く。
-- `app`パッケージのバイナリ`//app:main`は`app/main.lyr`から作られる。
+- `app`パッケージのバイナリ`//app:main`は`app/main.lyr`から作られる。処理は`shell.lyr`(読み取りと実行のループ)→`action.lyr`(1行の解釈)→`words.lyr`(単語分割)の順に呼ばれ、後ろの2つはOSに触れない。
+- `tests/shell.lyr`は、ビルド済みの`.work/dev/app/main`を起動して全体の動作を確かめる。`lyr test`は先にビルドしないので、単独では`lyr task test_shell`を使う。
+- 標準入力は1バイトずつ読む。起動したプログラムが同じ入力の続きを読むため、先読みしてはいけない。
 - importのパスは、同じパッケージ内なら`env.package.<module>`、`tests/`からappのモジュールを使うなら`env.deps.app.<module>`、標準ライブラリなら`env.std`と`env.core`。
 
-**テストを追加したら、ルートの`.config.lyr`の`steps`にも`test`タスクを追加する。** `tests/`に置いただけのファイルは、`lyr test`でも`lyr task check`でも警告なしに無視される。
+実装はTDDで進め、失敗するテストを先に書く。
+
+**テストを追加したら、ルートの`.config.lyr`の`steps`にも`test`タスクを追加する。** タスク名にハイフンは使えない。`tests/`に置いただけのファイルは、`lyr test`でも`lyr task check`でも警告なしに無視される。
 
 ## Lyrenの調べ方
 

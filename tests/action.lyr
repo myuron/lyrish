@@ -1,0 +1,38 @@
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.deps.app.action.(action, bad_status, leave, leave_with, nothing, parse, run)
+let env.std.(testing.(expect, it, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "does nothing for a blank line"
+      expect (shown "")   "nothing"
+      expect (shown "  ") "nothing"
+    with it "runs any other words as a program"
+      expect (shown "echo hello") "run echo|hello"
+      expect (shown "exits") "run exits"
+    with it "leaves with the last status"
+      expect (shown "exit") "leave"
+    with it "leaves with a given status"
+      expect (shown "exit 0")   "leave 0"
+      expect (shown "exit 42")  "leave 42"
+      expect (shown "exit 255") "leave 255"
+    with it "refuses a status that is none"
+      expect (shown "exit abc") "bad abc"
+      expect (shown "exit 256") "bad 256"
+      expect (shown "exit -1")  "bad -1"
+
+let shown : str -> string / alloc, fail oom :=
+  | line -> match parse line with
+    | nothing         -> "nothing"
+    | leave           -> "leave"
+    | leave_with n    -> "leave ${n}"
+    | bad_status word -> "bad ${word}"
+    | run found -> (
+      let all := text.join "|" found;
+      "run ${all}"
+    )

@@ -1,0 +1,61 @@
+// ビルドしたlyrishに標準入力からスクリプトを渡し、標準出力と終了ステータスを確かめる。
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  task.(async),
+  text.(string),
+)
+let env.std.(
+  host.(command, program, reason, tool, with_argument, with_environment, with_input),
+  process,
+  testing.(expect, it, suite),
+)
+
+let main :=
+  | () -> with suite
+    with it "ends with 0 without input"
+      expect (ran "") "0 []"
+    with it "runs a program with its arguments"
+      expect (ran "echo hello world\n") "0 [hello world\n]"
+    with it "runs the last line without a line feed"
+      expect (ran "echo hello") "0 [hello\n]"
+    with it "runs one line after another"
+      expect (ran "echo a\n\necho b\n") "0 [a\nb\n]"
+    with it "ends with the status of the last program"
+      expect (ran "false\n")       "1 []"
+      expect (ran "false\ntrue\n") "0 []"
+      expect (ran "false\n\n")     "1 []"
+    with it "goes on after a program that is not there"
+      expect (ran "lyrish_no_such_program\n") "127 []"
+      expect (ran "lyrish_no_such_program\necho a\n") "0 [a\n]"
+    with it "stops at exit"
+      expect (ran "echo a\nexit 3\necho b\n") "3 [a\n]"
+      expect (ran "false\nexit\n") "1 []"
+      expect (ran "exit abc\necho b\n") "2 []"
+    with it "leaves the rest of the input to the program"
+      expect (ran "cat\necho a\n") "0 [echo a\n]"
+    with it "shows no prompt without a terminal"
+      expect (ran_with_errors "echo a\n") "0 [a\n]"
+
+let ran : string -> string / async, process, alloc, fail oom :=
+  | script -> ended (
+    program ".work/dev/app/main"
+      |> with_environment
+      |> with_input script
+  )
+
+// 標準エラーも標準出力と一緒に受け取る。
+let ran_with_errors : string -> string / async, process, alloc, fail oom :=
+  | script -> ended (
+    tool "sh"
+      |> with_argument "-c"
+      |> with_argument ".work/dev/app/main 2>&1"
+      |> with_input script
+  )
+
+let ended : command -> string / async, process, alloc, fail oom :=
+  | start -> match process.output start with
+    | ok found  -> "${found.status} [${found.text}]"
+    | err cause -> reason cause

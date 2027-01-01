@@ -1,0 +1,24 @@
+let env.core.(
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.deps.app.terminal.(names_terminal)
+let env.std.testing.(expect, it, suite)
+
+let main :=
+  | () -> with suite
+    with it "knows a terminal by its path"
+      expect (shown "/dev/pts/3") "yes"
+      expect (shown "/dev/tty1")  "yes"
+    with it "takes nothing else for a terminal"
+      expect (shown "/dev/null")      "no"
+      expect (shown "pipe:[1234]")    "no"
+      expect (shown "/home/dev/pts/") "no"
+
+let shown : str -> string / alloc, fail oom :=
+  | path -> match names_terminal path with
+    | true  -> "yes"
+    | false -> "no"

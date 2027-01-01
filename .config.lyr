@@ -8,10 +8,15 @@ let dev     := profile (name := "dev", backend := native)
 
 let product := build (target := "//app:main", profile := dev)
 
+let built   := task (name := "build", action := product)
+
 let steps   := [
-  task (name := "lint",  action := lint),
-  task (name := "build", action := product),
-  task (name := "test",  action := test "tests/greeting.lyr"),
+  task (name := "lint", action := lint),
+  built,
+  task (name := "test_words",    action := test "tests/words.lyr"),
+  task (name := "test_action",   action := test "tests/action.lyr"),
+  task (name := "test_terminal", action := test "tests/terminal.lyr"),
+  task (name := "test_shell",    action := test "tests/shell.lyr", after := [built]),
 ]
 
 let {pub} root := workspace (

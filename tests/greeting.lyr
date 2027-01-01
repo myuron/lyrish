@@ -1,9 +1,0 @@
-let env.deps.app.greeting.(greeting)
-let env.std.testing.(expect, it, suite)
-
-let main :=
-  | () -> with suite
-    with it "greets a person"
-      expect (greeting "Ada") "Hello, Ada!"
-    with it "greets the world"
-      expect (greeting "world") "Hello, world!"

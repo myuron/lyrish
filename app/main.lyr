@@ -1,8 +1,7 @@
-let env.package.greeting.(greeting)
-let env.std.(host.(success), io.(println))
+let env.package.shell.(shell)
+let env.std.host.(failure, success)
 
 let main :=
-  | () -> (
-    println (greeting "lyrish");
-    success
-  )
+  | () -> match shell () with
+    | 0 -> success
+    | n -> failure n

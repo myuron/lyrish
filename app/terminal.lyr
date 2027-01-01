@@ -1,0 +1,18 @@
+let env.core.(
+  bool.(bool, false),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(fs, text)
+
+// 標準入力が端末かどうか。/procのないシステムでは、いつもfalseになる。
+let {pub} input_is_terminal : () -> bool / fs.read, alloc, fail oom, diverge :=
+  | () -> match fs.read_link "/proc/self/fd/0" with
+    | ok path -> names_terminal (string.view path)
+    | err _   -> false
+
+let {pub} names_terminal : str -> bool :=
+  | path -> text.starts "/dev/pts/" path ∨ text.starts "/dev/tty" path

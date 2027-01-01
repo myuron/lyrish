@@ -1,0 +1,88 @@
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, mut, ref),
+  num.(u8, u32),
+  option.(none, some),
+  result.(err, ok, result),
+  task.(async),
+  text.(string),
+  array.(vec),
+)
+let env.package.(
+  action.(action, bad_status, leave, leave_with, nothing, parse, run),
+  terminal.(input_is_terminal),
+)
+let env.std.(
+  fs, host,
+  host.(command, io_error, tool, with_argument),
+  list,
+  list.(cons, list, nil),
+  process, text.scan, vec,
+)
+
+// 標準入力を1行ずつ実行し、シェルの終了ステータスを返す。
+let {pub} shell :
+  () -> u8 / async, fs.read, process, io, state, diverge, alloc, fail oom :=
+  | () -> (
+    let input := mut (scan.scanner (data := vec.empty (), from := 0));
+    loop (input_is_terminal ()) 0 input
+  )
+
+let loop :
+  bool -> u8 -> mut scan.scanner ->
+    u8 / async, process, io, state, diverge, alloc, fail oom :=
+  | asks last input -> match next asks input with
+    | leave        -> last
+    | leave_with n -> n
+    | nothing      -> loop asks last input
+    | run words    -> loop asks (status_of words) input
+    | bad_status word -> (
+      host.warn "lyrish: exit: ${word}: numeric argument required";
+      2
+    )
+
+// 入力の終わりは、引数のないexitと同じ。
+let next : bool -> mut scan.scanner -> action / io, state, diverge, alloc, fail oom :=
+  | asks input -> (
+    match asks with
+      | true  -> (
+        let _ := host.print_error "> ";
+        ()
+      )
+      | false -> ();
+    read input
+  )
+
+let read : mut scan.scanner -> action / io, state, diverge, alloc, fail oom :=
+  | input -> match scan.line read_byte input with
+    | ok (some line) -> parse line
+    | ok none        -> leave
+    | err cause -> (
+      let why := host.reason cause;
+      host.warn "lyrish: ${why}";
+      leave_with 2
+    )
+
+// 起動したプログラムも同じ標準入力を読むので、行の終わりより先は読まない。
+let read_byte :
+  u32 -> mut (vec u8) -> result u32 io_error / alloc, fail oom, io, state :=
+  | _ data -> host.read_input_into 1 data
+
+// 見つからないプログラムは、toolが使うenvが127にする。
+let status_of : list string -> u8 / async, process, io, alloc, fail oom :=
+  | nil -> 0
+  | cons (name, words) -> (
+    let start := list.fold add_word (tool name) words;
+    match process.run start with
+      | ok status -> status
+      | err cause -> (
+        let why := host.reason cause;
+        host.warn "lyrish: ${name}: ${why}";
+        126
+      )
+  )
+
+let add_word : command -> string -> command / alloc, fail oom :=
+  | start word -> with_argument word start

@@ -1,0 +1,21 @@
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str, string),
+)
+let env.deps.app.words.(words)
+let env.std.(testing.(expect, it, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "splits a line at blanks"
+      expect (shown "echo hello world") "echo|hello|world"
+    with it "skips repeated, leading and trailing blanks"
+      expect (shown "  echo \t hello  ") "echo|hello"
+    with it "finds no word in a blank line"
+      expect (shown "")    ""
+      expect (shown " \t") ""
+
+let shown : str -> string / alloc, fail oom :=
+  | line -> text.join "|" (words line)
