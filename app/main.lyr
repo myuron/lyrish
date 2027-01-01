@@ -1,0 +1,8 @@
+let env.package.greeting.(greeting)
+let env.std.(host.(success), io.(println))
+
+let main :=
+  | () -> (
+    println (greeting "lyrish");
+    success
+  )

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+
+      # Lyrenはバイナリキャッシュで配布されていないため、ビルド結果をNix storeごとキャッシュする
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+
+      - name: Check the flake
+        run: nix flake check --no-update-lock-file --all-systems --no-build
+
+      - name: Check Nix formatting
+        run: nix fmt -- --ci
+
+      - name: Build the development shell
+        run: nix develop --no-update-lock-file -c lyr --help
+
+      - name: Check Lyren formatting
+        run: nix develop --no-update-lock-file -c lyr fmt --check
+
+      - name: Lint, build and test
+        run: nix develop --no-update-lock-file -c lyr task check
